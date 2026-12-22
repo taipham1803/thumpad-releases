@@ -1,0 +1,24 @@
+// Playable pads: loops start together on the next beat and stay in phase; tapped sounds play at once.
+(() => {
+  const deck = document.querySelector('.deck'), hint = document.querySelector('.hint span'), stop = document.querySelector('.hint button'), hero = document.querySelector('.hero');
+  const icons = { drums: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 6a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z', bass: 'M3 9h2v6H3zM7 5h2v14H7zM11 2h2v20h-2zM15 6h2v12h-2zM19 9h2v6h-2z', melody: 'M9 4v11.2A3.6 3.6 0 1 0 11 18.5V8l8-2v7.2a3.6 3.6 0 1 0 2 3.3V2Z', vocal: 'M12 2a4 4 0 0 1 4 4v6a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4ZM5 11h2a5 5 0 0 0 10 0h2a7 7 0 0 1-6 6.9V22h-2v-4.1A7 7 0 0 1 5 11Z' };
+  const names = [['Beat', 'drums', 1], ['Groove', 'drums', 1], ['Bass', 'bass', 1], ['Bounce', 'bass', 1], ['Chords', 'melody', 1], ['Stabs', 'melody', 1], ['Lead', 'melody', 1], ['Voices', 'vocal', 1], ['Kick', 'drums'], ['Snare', 'drums'], ['Hat', 'drums'], ['Lead', 'melody'], ['Chord 1', 'melody'], ['Chord 2', 'melody'], ['Chord 3', 'melody'], ['Chord 4', 'melody']];
+  let ctx, buf, meta, shift = 0, origin = 0, loading, out; const live = {}, els = names.map(([n, r, loop], i) => { const b = document.createElement('button'); b.className = 'pad ' + r; b.type = 'button'; if (loop) b.setAttribute('aria-pressed', 'false'); b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[r]}"/></svg><span>${n}</span>`; b.addEventListener('pointerdown', e => { e.preventDefault(); b.focus({ preventScroll: true }); hit(i); }); b.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); hit(i); } }); deck.append(b); return b; });
+  const load = () => loading ||= (async () => { hint.textContent = 'Loading the sounds…'; const [j, a] = await Promise.all([fetch('media/pads.json').then(r => r.json()), fetch('media/pads.m4a').then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); })]); buf = await ctx.decodeAudioData(a); meta = j; const d = buf.getChannelData(0); let m = 0, at = 0; for (let i = 0; i < 9600; i++) if (Math.abs(d[i]) > m) { m = Math.abs(d[i]); at = i; } shift = Math.max(0, at / buf.sampleRate - .0003); })().catch(() => { loading = null; hint.textContent = 'The sounds could not load. Tap to try again.'; throw 0; });
+  const src = (p, t, off = 0) => { const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; s.connect(g).connect(out); const a = p.start + shift; if (p.loop) { s.loop = true; s.loopStart = a; s.loopEnd = a + p.dur; s.start(t, a + off); } else s.start(t, a, p.dur); return { s, g }; };
+  const drop = (i, t) => { const l = live[i]; if (!l) return; l.g.gain.setTargetAtTime(0, t, .012); l.s.stop(t + .1); delete live[i]; els[i].classList.remove('on', 'wait'); els[i].setAttribute('aria-pressed', 'false'); };
+  async function hit(i) {
+    if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); out = ctx.createDynamicsCompressor(); out.threshold.value = -8; out.ratio.value = 8; const v = ctx.createGain(); v.gain.value = .8; out.connect(v).connect(ctx.destination); requestAnimationFrame(tick); }
+    ctx.resume(); try { if (!buf) await load(); } catch { return; }
+    const p = meta.pads[i], now = ctx.currentTime, el = els[i];
+    if (!p.loop) { src(p, now); el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 90); if (!Object.keys(live).length) hint.textContent = 'Now start a loop underneath.'; return; }
+    const beat = 60 / meta.bpm; if (live[i]) { drop(i, now); } else {
+      const any = Object.keys(live).length; if (!any) origin = now + .03; const t = any ? origin + Math.ceil((now + .02 - origin) / beat) * beat : origin; const mate = i ^ 1; if (i < 6 && live[mate]) drop(mate, t);
+      live[i] = { ...src(p, t, (t - origin) % p.dur), t }; el.classList.add('wait'); el.setAttribute('aria-pressed', 'true'); }
+    const n = Object.keys(live).length; stop.hidden = !n; hint.textContent = n > 2 ? 'That is a track. Tap the lower pads on top.' : n ? 'Add another loop. It joins on the beat.' : 'Tap a pad. Loops are the top two rows.';
+  }
+  stop.addEventListener('click', () => { Object.keys(live).forEach(i => drop(i, ctx.currentTime)); stop.hidden = true; hint.textContent = 'Tap a pad. Loops are the top two rows.'; });
+  document.addEventListener('visibilitychange', () => { if (ctx) document.hidden ? ctx.suspend() : ctx.resume(); });
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function tick() { const now = ctx.currentTime; for (const i in live) if (now >= live[i].t && !els[i].classList.contains('on')) { els[i].classList.remove('wait'); els[i].classList.add('on'); } if (!still && meta) { const drums = live[0] || live[1], ph = ((now - origin) * meta.bpm / 60) % 1; hero.style.setProperty('--k', drums && now >= origin ? Math.pow(1 - ph, 3).toFixed(3) : 0); } requestAnimationFrame(tick); }
+})();
